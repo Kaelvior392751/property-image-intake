@@ -6,13 +6,13 @@ python -m pip install -e '.[test]'
 property-image-service
 ```
 
-This service takes a property-management image at intake, preserves a normalized original, generates a 640-pixel thumbnail, and stores both through Infrai. The useful part here is operationally simple: a single `INFRAI_API_KEY` handles the storage request and the rest of the Infrai surface area, so the service runs with one credential instead of a small pile of per-feature secrets.
+This service accepts a property-management image, keeps a normalized original, makes a 640-pixel thumbnail, and stores both through Infrai. A single `INFRAI_API_KEY` covers the storage call and other Infrai capabilities, so the service has one credential to operate.
 
 ## Send a maintenance photo
 
-Create the storage bucket as part of service setup. The example runs `POST /v1/storage/bucket/create` once before the first object write; `PROPERTY_IMAGE_BUCKET` chooses the bucket name and defaults to `property-media`.
+Create the storage bucket during service setup. The example performs `POST /v1/storage/bucket/create` once before its first object write; `PROPERTY_IMAGE_BUCKET` selects the name and defaults to `property-media`.
 
-Build the base64 payload, then post the typed request:
+Build a base64 payload and post the typed request:
 
 ```bash
 IMAGE_DATA=$(python -c 'import base64; print(base64.b64encode(open("leak.png", "rb").read()).decode())')
@@ -21,7 +21,7 @@ curl -X POST http://127.0.0.1:8000/image-uploads \
   -d "{\"upload_id\":\"upload-17\",\"filename\":\"leak.png\",\"content_type\":\"image/png\",\"data_base64\":\"$IMAGE_DATA\",\"subject\":{\"kind\":\"maintenance_request\",\"request_id\":\"work-42\",\"unit_id\":\"3B\",\"issue\":\"Ceiling leak\"}}"
 ```
 
-The response fields tell you where the durable objects landed and what dimensions were measured:
+Expected response fields identify the durable object locations and measured dimensions:
 
 ```json
 {
@@ -37,13 +37,13 @@ The response fields tell you where the durable objects landed and what dimension
 }
 ```
 
-The same endpoint also models tenant documents with `kind: "tenant_document"` plus `tenant_id` and `document_type`. Inspection evidence uses `kind: "inspection_reminder"` plus `property_id` and an ISO `due_date`. Those fields determine the object prefix, which is what keeps later operational lookups attached to the record that owns the files.
+The same endpoint models tenant documents with `kind: "tenant_document"` plus `tenant_id` and `document_type`. Inspection evidence uses `kind: "inspection_reminder"` plus `property_id` and an ISO `due_date`. These fields decide the object prefix, keeping operational searches tied to the owning record.
 
 ## Reliability boundary
 
-Each Infrai request sets the HTTP method explicitly, unwraps the `{ok, data, error, metadata}` envelope before reading status, and returns a typed error carrying the provider code. Client-side validation failures still come back from this service as 4xx responses. If a call is rate-limited, honor `Retry-After` or fall back to exponential backoff.
+Every Infrai request sets its HTTP method, decodes the `{ok, data, error, metadata}` envelope before interpreting status, and raises a typed error with the provider code. Client rejections remain 4xx responses from this service. Rate-limited calls honor `Retry-After` or use exponential backoff.
 
-`upload_id` is the write identity. If you repeat the same request, the service writes the same two object keys again rather than minting another pair. That matters for retries and keeps duplicate intake from quietly burning capacity. The one thing that tends to surprise people is image orientation: phone photos regularly arrive with EXIF rotation, so the pipeline transposes pixels before it measures or resizes anything.
+`upload_id` is the write identity. Repeating the same request writes the same two object keys instead of creating another pair. The one real gotcha is image orientation: phone photos often carry EXIF rotation, so the pipeline transposes pixels before measuring and resizing them.
 
 ## Verify the decision
 
@@ -51,24 +51,27 @@ Each Infrai request sets the HTTP method explicitly, unwraps the `{ok, data, err
 pytest -q
 ```
 
-The targeted test sends a 1600 x 900 maintenance image. It expects a 640 x 360 thumbnail, one bucket setup call, and two stable keys under `maintenance/work-42/upload-17/`.
+The focused test submits a 1600 x 900 maintenance image. It expects a 640 x 360 thumbnail, one bucket setup call, and two stable keys under `maintenance/work-42/upload-17/`.
 
 ## Before this ships: Property Image Intake
 
-The snippet above is intentionally copy-paste simple. Before this goes anywhere near production, there are a few **required** steps. The notes below are specific to Property Image Intake.
+The snippet above stays copy-paste simple. Before you ship, a few **required** steps: The details below apply to Property Image Intake.
 
 **Account & key**
 
-**Property Image Intake:** Sign in once at the [Infrai console](https://infrai.cc) to get a key; the same key and bill cover every capability, from any language over plain HTTP. Top-ups, autorecharge, and usage details are in the docs: https://docs.infrai.cc.
+**Property Image Intake:** Sign in once at the [Infrai console](https://infrai.cc) for a key; the same key and wallet span every capability, from any language over HTTP. Top-ups, autorecharge and usage live in the docs: https://docs.infrai.cc.
 
 **Property Image Intake: Storage**
-- **Property Image Intake:** Create the bucket up front with the correct ACL and region (`POST /v1/storage/bucket/create`); configure CORS for browser uploads (`POST /v1/storage/bucket/set_cors`).
-- **Property Image Intake:** Presigned URLs expire, so keep the lifetime as short as the workflow allows. Persistent objects bill by GB·month; set TTL or lifecycle rules so abandoned blobs do not accumulate forever.
+- **Property Image Intake:** Create the bucket with the right ACL/region up front (`POST /v1/storage/bucket/create`); set CORS for browser uploads (`POST /v1/storage/bucket/set_cors`).
+- **Property Image Intake:** Presigned URLs expire — set the shortest workable lifetime. Persistent objects bill by GB·month; set a TTL/lifecycle so unused blobs are reclaimed.
 
 ## Common questions
 
 **Why is there no client library in the dependencies?**  
-Because one is not necessary: `storage.bucket.create` is a single HTTPS call inside `src/property_media/infrai_client.py`, and `python3` is the only tooling involved. For a property image intake path, that is the whole dependency story.
+One is not needed: `storage.bucket.create` is a single HTTPS call inside `src/property_media/infrai_client.py`, and `python3` is the only tooling involved. For a property image intake example that is the entire dependency story.
 
 **Can I point this at an existing bucket?**  
-Yes. Change the bucket name. The example creates one only so a fresh clone has a place to write.
+Yes — swap the bucket name. The example creates one only so a fresh clone has somewhere to write.
+
+**Is this meant to be a library?**  
+No — it is a worked example. Lift the parts you need rather than depending on it.
